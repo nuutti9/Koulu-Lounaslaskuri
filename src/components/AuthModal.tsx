@@ -1,64 +1,62 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
+import { trackFunnel } from "@/lib/analytics";
+import { getErrorMessage } from "@/lib/errors";
 
 export default function AuthModal({
   isOpen,
   onClose,
+  trial = false,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  trial?: boolean;
 }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [isLogin, setIsLogin] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    boxRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key !== "Tab") return;
+      const controls = boxRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, a[href]");
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => { document.removeEventListener("keydown", handleKey); previousFocus?.focus(); };
+  }, [isOpen, onClose]);
 
   const supabase = createClient();
 
   if (!isOpen) return null;
 
-  const handleEmailAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleAuth = async () => {
     setLoading(true);
     setErrorMsg(null);
-
-    try {
-      if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) throw error;
-        onClose();
-      } else {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-        });
-        if (error) throw error;
-        setErrorMsg("Tarkista sähköpostisi vahvistaaksesi tilin.");
-      }
-    } catch (err: any) {
-      setErrorMsg(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleAuth = async () => {
+    trackFunnel("sign_in_started", { method: "google" });
+    try { sessionStorage.setItem("kr_sign_in_started", "yes"); } catch { /* Optional. */ }
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/`,
+          redirectTo: `${window.location.origin}${window.location.pathname}#ai-analysis`,
         },
       });
       if (error) throw error;
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      trackFunnel("sign_in_failed", { method: "google" });
+      setErrorMsg(getErrorMessage(err, "Google-kirjautuminen epäonnistui."));
+      setLoading(false);
     }
   };
 
@@ -77,7 +75,11 @@ export default function AuthModal({
       }}
     >
       <div
-        className="custom-alert-box"
+        ref={boxRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-title"
+        className="custom-alert-box auth-dialog"
         style={{
           width: "100%",
           maxWidth: 340,
@@ -89,6 +91,7 @@ export default function AuthModal({
       >
         <button
           onClick={onClose}
+          aria-label="Sulje kirjautuminen"
           style={{
             position: "absolute",
             top: 16,
@@ -105,13 +108,14 @@ export default function AuthModal({
           </svg>
         </button>
 
-        <h2 style={{ marginBottom: 12, fontSize: 22, fontWeight: 800 }}>
-          {isLogin ? "Kirjaudu sisään" : "Luo tili"}
+        <h2 id="auth-title" style={{ paddingRight: 20, marginBottom: 12, fontSize: 22, fontWeight: 800 }}>
+          {trial ? "Kokeile 3 AI-analyysiä ilmaiseksi" : "Kirjaudu sisään"}
         </h2>
 
-        <div style={{ marginBottom: 24, padding: "10px 14px", background: "linear-gradient(135deg, rgba(0,122,255,0.15) 0%, rgba(0,122,255,0.05) 100%)", borderRadius: 12, border: "1px solid var(--accent)", color: "var(--text)", fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontSize: 18 }}>🎁</span> Jatka Googlella, saat 3 ilmaista tekoäly-analyysiä!
-        </div>
+        <p className="trial-description">
+          Ota kuva lounaastasi tai kuvaile annoksesi. Tekoäly arvioi annosmäärät ja täyttää ne laskuriin koulusi ruokalistan perusteella.
+        </p>
+        <div className="trial-benefit" style={{ marginBottom: 20 }}><span aria-hidden="true">🎁</span> 3 ilmaista analyysiä uudelle tilille</div>
 
         {errorMsg && (
           <div style={{ color: "var(--p)", fontSize: 13, marginBottom: 16, background: "rgba(255, 59, 48, 0.1)", padding: 10, borderRadius: 8 }}>
@@ -121,6 +125,7 @@ export default function AuthModal({
 
         <button
           onClick={handleGoogleAuth}
+          disabled={loading}
           style={{
             width: "100%",
             background: "var(--tertiary-bg)",
@@ -135,7 +140,6 @@ export default function AuthModal({
             alignItems: "center",
             justifyContent: "center",
             gap: 12,
-            marginBottom: 16,
             transition: "background 0.2s"
           }}
           onMouseOver={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.1)"}
@@ -149,59 +153,12 @@ export default function AuthModal({
             <path fill="none" d="M0 0h48v48H0z"></path>
           </svg>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            Jatka Googlella
+            {loading ? "Avataan…" : "Jatka Googlella"}
             <span style={{ fontSize: 11, background: "rgba(255,255,255,0.15)", padding: "3px 8px", borderRadius: 10, fontWeight: 800, textTransform: "uppercase" }}>3 Ilmaista</span>
           </div>
         </button>
 
-        <div style={{ textAlign: "center", color: "var(--text-dim)", fontSize: 13, marginBottom: 16 }}>tai sähköpostilla</div>
 
-        <form onSubmit={handleEmailAuth} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <input
-            type="email"
-            placeholder="Sähköposti"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="school-search-input"
-            style={{ marginBottom: 0, padding: "12px 16px", fontSize: 15 }}
-            required
-          />
-          <input
-            type="password"
-            placeholder="Salasana"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="school-search-input"
-            style={{ marginBottom: 0, padding: "12px 16px", fontSize: 15 }}
-            required
-          />
-          <button type="submit" className={`btn-primary ${loading ? "loading" : ""}`} style={{ marginTop: 8 }}>
-            {isLogin ? "Kirjaudu" : "Rekisteröidy"}
-          </button>
-        </form>
-
-        <div style={{ textAlign: "center", marginTop: 20, fontSize: 14 }}>
-          <span style={{ color: "var(--text-dim)" }}>
-            {isLogin ? "Eikö sinulla ole tiliä? " : "Onko sinulla jo tili? "}
-          </span>
-          <button
-            onClick={() => {
-              setIsLogin(!isLogin);
-              setErrorMsg(null);
-            }}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "var(--accent)",
-              fontWeight: 700,
-              cursor: "pointer",
-              padding: 0,
-              fontSize: 14,
-            }}
-          >
-            {isLogin ? "Luo tili" : "Kirjaudu"}
-          </button>
-        </div>
       </div>
     </div>
   );

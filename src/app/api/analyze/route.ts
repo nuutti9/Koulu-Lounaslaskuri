@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 
+import { captureServerEvent } from '@/lib/analytics-server';
+import { isSameOriginRequest, readLimitedJson, RequestBodyError } from '@/lib/request-security';
+import { QuotaError, reserveAnalysis, refundAnalysis, type QuotaReservation } from '@/lib/analysis-quota';
+
 export const maxDuration = 60;
 
 type InputPart =
@@ -40,48 +44,22 @@ function isAnalysisResult(value: unknown, menuItems: string[]): value is Analysi
 }
 
 export async function POST(req: Request) {
+  if (!isSameOriginRequest(req)) return NextResponse.json({ error: "Virheellinen pyyntö." }, { status: 403 });
+  let reservation: QuotaReservation | null = null;
+  let reservationUserId: string | null = null;
+  let succeeded = false;
+  const supabaseAdmin = createSupabaseAdmin(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
   try {
     const supabase = await createClient();
-    const supabaseAdmin = createSupabaseAdmin(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-    
     // 1. Check Authentication
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     
     if (authError || !user) {
       return NextResponse.json({ error: "Luvaton pääsy. Kirjaudu sisään." }, { status: 401 });
-    }
-
-    // 1.5 Check Subscription Status & Rate Limiting (Using Admin client for secure DB read/write)
-    const { data: subscription } = await supabaseAdmin
-      .from('subscriptions')
-      .select('status, usage_count, usage_reset_date, free_analyses_used')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
-    const isSubscribed = subscription?.status === 'active';
-    const freeAnalysesUsed = subscription?.free_analyses_used || 0;
-
-    if (!isSubscribed && freeAnalysesUsed >= 3) {
-      return NextResponse.json({ error: "Ilmaiset kokeilut (3/3) on käytetty. Osta tilaus jatkaaksesi tekoälyn käyttöä.", requiresSubscription: true }, { status: 403 });
-    }
-
-    // Rate Limiting Logic (10 requests per minute)
-    const now = new Date();
-    const resetDate = subscription?.usage_reset_date ? new Date(subscription.usage_reset_date) : new Date(0);
-    const diffSeconds = (now.getTime() - resetDate.getTime()) / 1000;
-    
-    let currentUsage = subscription?.usage_count || 0;
-
-    if (diffSeconds > 60) {
-      // Reset the window
-      currentUsage = 0;
-    }
-
-    if (currentUsage >= 10) {
-      return NextResponse.json({ error: "Olet tehnyt liian monta pyyntöä lyhyen ajan sisällä. Odota hetki ja yritä uudelleen." }, { status: 429 });
     }
 
     // This variable stays on the server; never use a NEXT_PUBLIC_ key.
@@ -92,12 +70,7 @@ export async function POST(req: Request) {
     }
 
     // 3. Parse Request
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Virheellinen analyysipyyntö." }, { status: 400 });
-    }
+    const body = await readLimitedJson(req, 4_100_000);
     if (typeof body !== 'object' || body === null) {
       return NextResponse.json({ error: "Virheellinen analyysipyyntö." }, { status: 400 });
     }
@@ -110,12 +83,15 @@ export async function POST(req: Request) {
     ) {
       return NextResponse.json({ error: "Lisää kuva tai kuvaus ja valitse ruokalista." }, { status: 400 });
     }
+    if (typeof imageData === 'string' && imageData.length > 4_000_000) {
+      return NextResponse.json({ error: "Kuva on liian suuri. Valitse kuva uudelleen, jotta se pienennetään ennen lähettämistä." }, { status: 413 });
+    }
     if (imageData != null && (
-      typeof imageData !== 'string' || !imageData || imageData.length > 4_000_000 ||
+      typeof imageData !== 'string' || !imageData ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(imageData) ||
       typeof mimeType !== 'string' || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)
     )) {
-      return NextResponse.json({ error: "Kuva on liian suuri tai sen tiedostomuotoa ei tueta. Käytä JPG-, PNG-, WebP- tai GIF-kuvaa." }, { status: 400 });
+      return NextResponse.json({ error: "Kuvan tiedostomuotoa ei tueta tai kuvatiedot ovat virheelliset. Valitse kuva uudelleen." }, { status: 400 });
     }
     const menuItems = [...new Set(requestedMenuItems as string[])];
 
@@ -151,6 +127,9 @@ TÄRKEÄÄ: Palauta vastauksesi PELKÄSTÄÄN validina JSON-objektina ilman mit�
     if (imageData && mimeType) {
       parts.push({ type: 'input_image', image_url: `data:${mimeType};base64,${imageData}`, detail: 'auto' });
     }
+
+    reservation = await reserveAnalysis(supabaseAdmin, user.id);
+    reservationUserId = user.id;
 
     // 4. Call OpenAI from the server. Authentication is never placed in a URL.
     const resp = await fetch(
@@ -220,26 +199,28 @@ TÄRKEÄÄ: Palauta vastauksesi PELKÄSTÄÄN validina JSON-objektina ilman mit�
       return NextResponse.json({ error: "Tekoälyn vastaus ei ollut luettavassa muodossa." }, { status: 502 });
     }
 
-    // Securely update usage limits after a successful generation
-    await supabaseAdmin
-      .from('subscriptions')
-      .upsert({
-        user_id: user.id,
-        status: subscription?.status || 'inactive',
-        usage_count: currentUsage + 1,
-        usage_reset_date: currentUsage === 0 ? now.toISOString() : subscription?.usage_reset_date,
-        free_analyses_used: isSubscribed ? freeAnalysesUsed : freeAnalysesUsed + 1
-      });
-
-    const freeAnalysesRemaining = isSubscribed ? null : Math.max(0, 3 - (freeAnalysesUsed + 1));
+    succeeded = true;
+    if (req.headers.get("X-Analytics-Consent") === "yes") {
+      await captureServerEvent(user.id, "ai_analysis_completed", { input_type: imageData ? "photo" : "text", plan: reservation.isSubscribed ? "pro" : "free" });
+    }
+    const freeAnalysesRemaining = reservation.freeAnalysesRemaining;
 
     return NextResponse.json({ ...results, freeAnalysesRemaining });
     
   } catch (error: unknown) {
+    if (error instanceof RequestBodyError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof QuotaError) {
+      return NextResponse.json({ error: error.message, requiresSubscription: error.status === 403 }, { status: error.status });
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       return NextResponse.json({ error: "Tekoälypalvelun vastaus kesti liian kauan. Yritä uudelleen." }, { status: 504 });
     }
     console.error("Analysis failed", { name: error instanceof Error ? error.name : 'UnknownError' });
     return NextResponse.json({ error: "Palvelinvirhe analyysin aikana." }, { status: 500 });
+  } finally {
+    if (reservation && !reservation.isSubscribed && reservationUserId && !succeeded) {
+      try { await refundAnalysis(supabaseAdmin, reservationUserId); }
+      catch { console.error("Trial credit refund failed"); }
+    }
   }
 }

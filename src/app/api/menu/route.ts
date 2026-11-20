@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getMenuForSchool } from '../../../lib/menu';
+import { getCachedSchoolMenu } from '@/lib/cached-menu';
+import { getErrorMessage } from '@/lib/errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,15 +13,15 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const data = await getMenuForSchool(schoolId);
+    const data = await getCachedSchoolMenu(schoolId);
     return NextResponse.json(data, {
       headers: {
         'Cache-Control': 'public, s-maxage=1800, stale-while-revalidate=3600'
       }
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('API Error:', error);
-    if (error.message === 'School not found') {
+    if (getErrorMessage(error, '') === 'School not found') {
       return NextResponse.json({ error: 'School not found' }, { status: 404 });
     }
     return NextResponse.json({ error: 'Failed to fetch menu data' }, { status: 500 });

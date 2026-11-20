@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
 import "./globals.css";
 import React from "react";
+import { SITE_URL } from "@/lib/site";
+import SiteAnalytics from "@/components/SiteAnalytics";
 
 const manrope = Manrope({
   variable: "--font-manrope",
@@ -9,7 +11,7 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://koululounaslaskuri.fi"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: "Koululounaslaskuri - Kouluruoka, Ruokalistat & Makrot",
     template: "%s | Koululounaslaskuri",
@@ -19,7 +21,9 @@ export const metadata: Metadata = {
     title: "Koululounaslaskuri - Kouluruoka, Ruokalistat & Makrot",
     description: "Laske kouluruoan kalorit ja makrot helposti. Katso koulusi lounasruokalista!",
     type: "website",
-    url: "https://koululounaslaskuri.fi",
+    locale: "fi_FI",
+    siteName: "Koululounaslaskuri",
+    url: SITE_URL,
     images: [
       {
         url: "/icon-512.png",
@@ -28,6 +32,12 @@ export const metadata: Metadata = {
         alt: "Koululounaslaskuri logo",
       },
     ],
+  },
+  twitter: {
+    card: "summary",
+    title: "Koululounaslaskuri – ruokalistat ja makrot",
+    description: "Katso koulusi ruokalista ja arvioi lounaasi kalorit ja makrot.",
+    images: ["/icon-512.png"],
   },
   appleWebApp: {
     capable: true,
@@ -53,12 +63,11 @@ export default function RootLayout({
     <html lang="fi" suppressHydrationWarning>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
-        <script src="/config.js"></script>
         <script type="application/ld+json" dangerouslySetInnerHTML={{__html: JSON.stringify({
           "@context": "https://schema.org",
           "@type": "WebApplication",
           "name": "Koululounaslaskuri",
-          "url": "https://koululounaslaskuri.fi",
+          "url": SITE_URL,
           "description": "Kouluruoan ruokalistat ja makrolaskuri. Laske kalorit, proteiini, hiilihydraatit ja rasvat.",
           "applicationCategory": "HealthApplication",
           "inLanguage": "fi",
@@ -67,10 +76,11 @@ export default function RootLayout({
             "price": "0",
             "priceCurrency": "EUR"
           }
-        })}} />
+        }).replace(/</g, "\\u003c")}} />
       </head>
       <body className={manrope.className}>
         {children}
+        <SiteAnalytics />
       </body>
     </html>
   );

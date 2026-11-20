@@ -7,12 +7,19 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "scrape:jamix": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/scrape_jamix.ts"
+    "test:photos": "node scripts/test-photo-upload.mjs",
+    "scrape:jamix": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/scrape_jamix.ts",
+    "test:security": "node scripts/test-security.mjs",
+    "test:site": "node scripts/test-site.mjs",
+    "test:regressions": "node scripts/test-regressions.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.112.3",
-    "next": "16.3.0",
+    "heic-to": "^1.6.5",
+    "next": "^16.4.6",
+    "posthog-js": "^1.450.0",
+    "posthog-node": "^5.74.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "stripe": "^22.5.0"
@@ -22,7 +29,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.0",
+    "eslint-config-next": "^16.4.6",
     "playwright": "^1.62.1",
     "ts-node": "^10.9.2",
     "typescript": "^5"

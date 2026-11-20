@@ -1,33 +1,72 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { analyticsHeaders, trackFunnel } from "@/lib/analytics";
+import { getSchoolPath } from '@/lib/school-url';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   theme: string;
   toggleTheme: () => void;
-  user: any;
+  user: User | null;
   hasSubscription: boolean | null;
   defaultOpenFaq?: boolean;
 }
 
 export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, user, hasSubscription, defaultOpenFaq }: SettingsModalProps) {
-  const [isFaqOpen, setIsFaqOpen] = useState(false);
+  const [isFaqOpen, setIsFaqOpen] = useState(Boolean(defaultOpenFaq));
   const [isLoadingCheckout, setIsLoadingCheckout] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<'yearly' | 'monthly'>('yearly');
   const [schoolsList, setSchoolsList] = useState<{ id: string; name: string }[]>([]);
 
-  // Placeholder prices - user will provide actuals
-  const MONTHLY_PRICE = "4,99 €";
-  const YEARLY_PRICE = "24,99 €";
-  const YEARLY_PER_MONTH_PRICE = "2,08 €";
-
+  const boxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (isOpen && defaultOpenFaq) {
-      setIsFaqOpen(true);
-    } else if (isOpen) {
-      setIsFaqOpen(false);
-    }
-  }, [isOpen, defaultOpenFaq]);
+    if (!isOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    boxRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key !== "Tab") return;
+      const controls = boxRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input");
+      if (!controls?.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", keydown);
+    return () => { document.removeEventListener("keydown", keydown); previous?.focus(); };
+  }, [isOpen, onClose]);
+
+  const manageSubscription = async () => {
+    if (isLoadingCheckout) return;
+    setIsLoadingCheckout(true);
+    try {
+      const response = await fetch("/api/billing-portal", { method: "POST" });
+      const data = await response.json();
+      if (response.ok && typeof data.url === "string" && new URL(data.url).origin === "https://billing.stripe.com") window.location.href = data.url;
+      else alert(data.error || "Tilauksen hallintaa ei voitu avata.");
+    } catch { alert("Tilauksen hallintaa ei voitu avata."); }
+    finally { setIsLoadingCheckout(false); }
+  };
+
+  const [prices, setPrices] = useState<{ monthly: number; yearly: number; available: boolean } | null>(null);
+  const [priceError, setPriceError] = useState(false);
+  useEffect(() => {
+    if (!isOpen || hasSubscription) return;
+    let cancelled = false;
+    fetch("/api/plans").then(async response => {
+      if (!response.ok) throw new Error("Plans unavailable");
+      return response.json();
+    }).then(data => {
+      if (typeof data.monthly !== "number" || typeof data.yearly !== "number") throw new Error("Invalid prices");
+      if (!cancelled) setPrices(data);
+    }).catch(() => { if (!cancelled) setPriceError(true); });
+    return () => { cancelled = true; };
+  }, [isOpen, hasSubscription]);
+  const formatPrice = (value: number) => new Intl.NumberFormat("fi-FI", { style: "currency", currency: "EUR" }).format(value);
+  const MONTHLY_PRICE = prices ? formatPrice(prices.monthly) : "…";
+  const YEARLY_PRICE = prices ? formatPrice(prices.yearly) : "…";
+  const YEARLY_PER_MONTH_PRICE = prices ? formatPrice(prices.yearly / 12) : "…";
 
   useEffect(() => {
     if (!isFaqOpen || schoolsList.length > 0) return;
@@ -38,16 +77,20 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
   }, [isFaqOpen, schoolsList.length]);
 
   const handleSubscribe = async (priceId: string) => {
+    if (isLoadingCheckout || !prices?.available) return;
     setIsLoadingCheckout(true);
+    trackFunnel("checkout_started", { plan: selectedPlan });
     try {
-      const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ priceId }) });
+      const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json', ...analyticsHeaders() }, body: JSON.stringify({ priceId }) });
       const data = await res.json();
-      if (data.url) {
+      if (res.ok && typeof data.url === "string" && new URL(data.url).origin === "https://checkout.stripe.com") {
         window.location.href = data.url;
       } else {
+        trackFunnel("checkout_failed", { status: res.status });
         alert("Virhe: " + (data.error || "Tuntematon virhe"));
       }
-    } catch (e) {
+    } catch {
+      trackFunnel("checkout_failed");
       alert("Virhe yhdistettäessä maksuvälittäjään.");
     } finally {
       setIsLoadingCheckout(false);
@@ -72,6 +115,10 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
       onClick={onClose}
     >
       <div
+        ref={boxRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
         style={{
           background: "var(--secondary-bg)",
           width: "90%",
@@ -89,6 +136,7 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
       >
         <button
           onClick={onClose}
+          aria-label="Sulje asetukset"
           style={{
             position: "absolute",
             top: 16,
@@ -111,16 +159,20 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
           </svg>
         </button>
 
-        <h2 style={{ fontSize: 24, fontWeight: 700, marginBottom: 24, color: "var(--text)" }}>Asetukset</h2>
+        <h2 id="settings-title" style={{ fontSize: 24, fontWeight: 700, marginBottom: 24, color: "var(--text)" }}>Asetukset</h2>
 
         {/* Theme Toggle */}
         <div style={{ marginBottom: 24, padding: 16, background: "var(--tertiary-bg)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <span style={{ fontSize: 16, fontWeight: 600, color: "var(--text)" }}>Tumma tila</span>
-          <div 
+          <button
+            role="switch"
+            aria-checked={theme === "dark"}
+            aria-label="Tumma tila"
             onClick={toggleTheme}
             style={{ 
-              width: 50, 
-              height: 30, 
+              width: 50,
+              height: 30,
+              border: "none",
               background: theme === "dark" ? "var(--accent)" : "rgba(0,0,0,0.2)", 
               borderRadius: 15, 
               position: "relative", 
@@ -141,17 +193,18 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
                 boxShadow: "0 2px 5px rgba(0,0,0,0.2)"
               }}
             />
-          </div>
+          </button>
         </div>
 
         {/* Subscription Info */}
         <div style={{ marginBottom: 24, padding: 16, background: "var(--tertiary-bg)", borderRadius: 16 }}>
-          <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8, color: "var(--text)" }}>Tilaus & Tekoäly</h3>
+          <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8, color: "var(--text)" }}>Pro · AI-analyysi</h3>
+          {(priceError || prices?.available === false) && <p role="status" style={{ fontSize: 13, lineHeight: 1.5 }}>Maksaminen ei ole juuri nyt käytettävissä. Voit jatkaa ilmaisen laskurin käyttöä.</p>}
           {user ? (
             hasSubscription ? (
-              <p style={{ fontSize: 14, color: "var(--text-dim)", marginBottom: 12 }}>
-                Tilauksesi on <strong style={{ color: "var(--accent)" }}>aktiivinen</strong>. Voit käyttää tekoälyä rajattomasti.
-              </p>
+              <div><p style={{ fontSize: 14, color: "var(--text-dim)", marginBottom: 12 }}>
+                Tilauksesi on <strong style={{ color: "var(--accent)" }}>aktiivinen</strong>. Voit käyttää tekoälyä.
+              </p><button className="btn-primary" onClick={manageSubscription} disabled={isLoadingCheckout}>{isLoadingCheckout ? "Avataan…" : "Hallitse tilausta"}</button></div>
             ) : (
               <>
                 <p style={{ fontSize: 14, color: "var(--text-dim)", marginBottom: 16 }}>
@@ -187,7 +240,7 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
                         <p style={{ margin: "0 0 16px", fontSize: 13, color: "var(--text-dim)", lineHeight: 1.4 }}>Rajaton tekoäly kokonaiseksi vuodeksi edullisemmin.</p>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleSubscribe(process.env.NEXT_PUBLIC_STRIPE_YEARLY_PRICE_ID || ""); }}
-                          disabled={isLoadingCheckout}
+                          disabled={isLoadingCheckout || !prices?.available}
                           style={{ width: "100%", padding: "12px 16px", borderRadius: 12, background: "var(--accent)", color: "#fff", fontWeight: 600, border: "none", cursor: "pointer", opacity: isLoadingCheckout ? 0.7 : 1, fontSize: 15, transition: "0.2s" }}
                         >
                           {isLoadingCheckout ? "Avataan..." : "Tilaa Vuositilaus"}
@@ -219,7 +272,7 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
                         <p style={{ margin: "0 0 16px", fontSize: 13, color: "var(--text-dim)", lineHeight: 1.4 }}>Maksa kuukausi kerrallaan. Peru milloin tahansa.</p>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleSubscribe(process.env.NEXT_PUBLIC_STRIPE_MONTHLY_PRICE_ID || ""); }}
-                          disabled={isLoadingCheckout}
+                          disabled={isLoadingCheckout || !prices?.available}
                           style={{ width: "100%", padding: "12px 16px", borderRadius: 12, background: "var(--text)", color: "var(--bg)", fontWeight: 600, border: "none", cursor: "pointer", opacity: isLoadingCheckout ? 0.7 : 1, fontSize: 15, transition: "0.2s" }}
                         >
                           {isLoadingCheckout ? "Avataan..." : "Tilaa Kuukausitilaus"}
@@ -312,7 +365,7 @@ export default function SettingsModal({ isOpen, onClose, theme, toggleTheme, use
                 <h2 style={{ fontSize: 15, fontWeight: 600, color: "var(--text)", marginBottom: 12 }}>Tuetut koulut ja ruokalistat</h2>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 }}>
                   {schoolsList.map((school, i) => (
-                    <a key={i} href={`/koulu/${school.id}`} style={{ color: "var(--text-dim)", textDecoration: "none", padding: "4px 8px", background: "rgba(255,255,255,0.05)", borderRadius: 8 }}>
+                    <a key={i} href={getSchoolPath(school)} style={{ color: "var(--text-dim)", textDecoration: "none", padding: "4px 8px", background: "rgba(255,255,255,0.05)", borderRadius: 8 }}>
                       {school.name} ruokalista
                     </a>
                   ))}

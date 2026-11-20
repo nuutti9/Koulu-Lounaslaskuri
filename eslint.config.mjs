@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Archived app and local editor/generated utilities are not production source.
+    "legacy/**",
+    ".commandcode/**",
+    "scripts/refactor_api.js",
   ]),
 ]);
 

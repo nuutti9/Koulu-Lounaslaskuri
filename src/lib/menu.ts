@@ -32,8 +32,46 @@ type JamixApiResponse = Array<{
   }>;
 }>;
 
+type AromiDinerGroup = Record<string, unknown> & {
+  SuitabilityDietIds?: unknown[] | null;
+};
+
+type AromiDish = {
+  DishName?: string;
+};
+
+type AromiMeal = {
+  MealId?: string;
+  Dishes?: AromiDish[];
+  dinerGroup?: AromiDinerGroup;
+};
+
+type AromiDay = {
+  Date?: string;
+  DateOffset?: string;
+  Meals?: AromiMeal[];
+};
+
+type AromiNutrient = {
+  NutrientValue?: number;
+  NutrientWithPad?: string;
+};
+
+type AromiNutrientDish = {
+  Dish?: string;
+  Nutrients?: AromiNutrient[];
+};
+
 const JAMIX_MENU_CACHE = jamixMenus as Record<string, JamixCachedDay[]>;
 const EMPTY_MACROS: Macros = { kcal: 0, p: 0, h: 0, r: 0 };
+const AROMI_API_BASE =
+  'https://aromi.hel.fi/AromieMenus/FI/Default/PALKE/KeMenu013/api';
+const AROMI_ORG_CULTURE_ID = '4286d1a6-3f4d-469a-8219-a72d3e84b9f1';
+const AROMI_HEADERS = {
+  Accept: 'application/json',
+  'Content-Type': 'application/json',
+  'X-Requested-With': 'XMLHttpRequest',
+};
 
 const getHelsinkiDate = (date: Date) => {
   const formatter = new Intl.DateTimeFormat('en-GB', {
@@ -56,9 +94,156 @@ const getJamixDate = (date: number) => {
   return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 };
 
+const getAromiRequestDates = (dates: string[]) => ({
+  start: `${dates[0]}T00:00:00.000Z`,
+  end: `${dates.at(-1)}T23:59:59.999Z`,
+});
+
+const parseAromiMacros = (nutrients: AromiNutrient[] | undefined): Macros => {
+  const values = new Map<string, number>();
+
+  for (const nutrient of nutrients ?? []) {
+    const label = nutrient.NutrientWithPad?.replace(/<[^>]+>/g, '').trim();
+    if (label && typeof nutrient.NutrientValue === 'number') {
+      values.set(label, nutrient.NutrientValue);
+    }
+  }
+
+  return {
+    kcal: values.get('Energia kcal') ?? 0,
+    p: values.get('Proteiini') ?? 0,
+    h: values.get('Hiilihydraatit') ?? 0,
+    r: values.get('Rasva') ?? 0,
+  };
+};
+
+async function fetchAromiJson<T>(url: URL, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
+    ...init,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Aromi API returned ${response.status}`);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+async function getAromiMenu(school: SchoolConfig, dates: string[]) {
+  const requestDates = getAromiRequestDates(dates);
+  const groupsUrl = new URL(`${AROMI_API_BASE}/GetRestaurantPublicDinerGroups`);
+  groupsUrl.searchParams.set('id', school.id);
+  groupsUrl.searchParams.set('startDate', requestDates.start);
+  groupsUrl.searchParams.set('endDate', requestDates.end);
+
+  const dinerGroups = await fetchAromiJson<AromiDinerGroup[]>(groupsUrl);
+  if (!Array.isArray(dinerGroups) || dinerGroups.length === 0) return [];
+
+  const daysByDate = new Map<string, AromiDay>();
+
+  for (const dinerGroup of dinerGroups) {
+    const normalizedGroup = {
+      ...dinerGroup,
+      SuitabilityDietIds: dinerGroup.SuitabilityDietIds ?? [],
+    };
+    const mealsUrl = new URL(`${AROMI_API_BASE}/Common/Restaurant/RestaurantMeals`);
+    mealsUrl.searchParams.set('Id', school.id);
+    mealsUrl.searchParams.set('StartDate', requestDates.start);
+    mealsUrl.searchParams.set('EndDate', requestDates.end);
+
+    const days = await fetchAromiJson<AromiDay[]>(mealsUrl, {
+      method: 'POST',
+      headers: AROMI_HEADERS,
+      body: JSON.stringify(normalizedGroup),
+    });
+
+    for (const day of days) {
+      const date = day.Date?.slice(0, 10);
+      if (!date || !dates.includes(date)) continue;
+
+      const existing = daysByDate.get(date);
+      daysByDate.set(date, {
+        Date: day.Date,
+        DateOffset: day.DateOffset ?? existing?.DateOffset,
+        Meals: [
+          ...(existing?.Meals ?? []),
+          ...(day.Meals ?? []).map((meal) => ({ ...meal, dinerGroup: normalizedGroup })),
+        ],
+      });
+    }
+  }
+
+  const menuDays = await Promise.all(
+    [...daysByDate.entries()].map(async ([date, day]) => {
+      const dateOffset = day.DateOffset
+        ? new Date(day.DateOffset).toISOString()
+        : `${date}T00:00:00.000Z`;
+
+      const nutrientMeals = await Promise.all(
+        (day.Meals ?? []).map(async (meal) => {
+          if (!meal.MealId) return [];
+
+          const nutrientsUrl = new URL(
+            `${AROMI_API_BASE}/Common/Restaurant/GetRestaurentMealNutrients`,
+          );
+          nutrientsUrl.searchParams.set('Id', school.id);
+          nutrientsUrl.searchParams.set('StartDateOffset', dateOffset);
+          nutrientsUrl.searchParams.set('EndDateOffset', dateOffset);
+          nutrientsUrl.searchParams.set('orgCultureId', AROMI_ORG_CULTURE_ID);
+          nutrientsUrl.searchParams.set('showNutritional', 'true');
+          nutrientsUrl.searchParams.set('mealId', meal.MealId);
+
+          try {
+            const dishes = await fetchAromiJson<AromiNutrientDish[]>(nutrientsUrl, {
+              method: 'POST',
+              headers: AROMI_HEADERS,
+              body: JSON.stringify({
+                ...meal.dinerGroup,
+                SuitabilityDietIds: meal.dinerGroup?.SuitabilityDietIds ?? [],
+              }),
+            });
+
+            const meals = dishes
+              .filter((dish) => dish.Dish)
+              .map((dish) => ({
+                dishes: [{ name: dish.Dish as string }],
+                macros: parseAromiMacros(dish.Nutrients),
+              }));
+
+            if (meals.length > 0) return meals;
+            throw new Error(`Aromi nutrients were empty for meal ${meal.MealId}`);
+          } catch (error) {
+            console.error(`Aromi nutrients failed for meal ${meal.MealId}:`, error);
+            return (meal.Dishes ?? [])
+              .filter((dish) => dish.DishName)
+              .map((dish) => ({
+                dishes: [{ name: dish.DishName as string }],
+                macros: { ...EMPTY_MACROS },
+              }));
+          }
+        }),
+      );
+
+      const mealsByDish = new Map<string, JamixCachedMeal>();
+      for (const meal of nutrientMeals.flat()) {
+        const dishName = meal.dishes[0]?.name;
+        if (dishName && !mealsByDish.has(dishName)) {
+          mealsByDish.set(dishName, meal);
+        }
+      }
+
+      return { date, meals: [...mealsByDish.values()] };
+    }),
+  );
+
+  return menuDays.sort((first, second) => first.date.localeCompare(second.date));
+}
+
 async function getJamixMenu(school: SchoolConfig, dates: string[]) {
   const url = `https://fi.jamix.cloud/apps/menuservice/rest/haku/menu/${school.customer}/${school.kitchen}?lang=fi`;
-  const response = await fetch(url, { cache: 'no-store' });
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
 
   if (!response.ok) {
     throw new Error(`Jamix API returned ${response.status}`);
@@ -117,18 +302,13 @@ export async function getMenuForSchool(schoolId: string) {
 
   let data;
   if (school.provider === 'aromi') {
-    const url = `https://script.google.com/macros/s/AKfycbyOMMz61-S8AKAZlSwK1C2gxP0WP1BDdoWkbzUWHVfhyOBXy1dyulaZfsHeWSyJBR77/exec?restaurantId=${school.id}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Aromi API returned ${res.status}`);
-    const json = await res.json();
-    if (!json.success || !json.data) throw new Error('Aromi API returned invalid data');
-    data = json.data.filter((day: { date: string }) => dates.includes(day.date));
+    data = await getAromiMenu(school, dates);
   } else if (school.provider === 'jamix') {
     data = await getJamixMenu(school, dates);
   } else {
     const datesCsv = dates.join(',');
     const url = `https://api.fi.poweresta.com/publicmenu/dates/${school.customer}/${school.kitchen}/?menu=${school.menu}&dates=${datesCsv}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`Poweresta API returned ${res.status}`);
     data = await res.json();
   }

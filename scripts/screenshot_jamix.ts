@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { writeFile } from 'node:fs/promises';
 
 async function takeScreenshot() {
   const browser = await chromium.launch({ headless: true });
@@ -12,8 +13,7 @@ async function takeScreenshot() {
   
   // Dump the HTML for the menu list
   const html = await page.content();
-  const fs = require('fs');
-  fs.writeFileSync('/Users/nuutti/Documents/Codex/Kouluounaslaskuri/jamix_html.html', html);
+  await writeFile('/Users/nuutti/Documents/Codex/Kouluounaslaskuri/jamix_html.html', html);
   
   await browser.close();
 }
