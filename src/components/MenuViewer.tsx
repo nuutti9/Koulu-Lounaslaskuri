@@ -602,12 +602,9 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
               if (!f) return 0;
               const valStr = f.values?.[0]?.value100;
               if (!valStr) return 0;
-              if (isK) {
-                const match = valStr.match(/([\d,.]+)\s*kcal/i);
-                if (match) return parseFloat(match[1].replace(',', '.'));
-              }
-              const match = valStr.match(/([\d,.]+)/);
-              return match ? parseFloat(match[1].replace(',', '.')) : 0;
+              const match = valStr.match(isK ? /([\d,.]+)\s*kcal/i : /([\d,.]+)/);
+              const value = match ? parseFloat(match[1].replace(',', '.')) : 0;
+              return Number.isFinite(value) ? value : 0;
             };
             items.push({
               name: (row.names?.[0]?.name || 'Tuntematon').replace(/:$/, ''),
@@ -639,7 +636,6 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
   }, [activeMenuData, currentDateIndex]);
 
   const missingNutrition = (item: MealData) => !/^(vesi|water)$/i.test(item.name) && item.kcal === 0 && item.p === 0 && item.h === 0 && item.r === 0;
-  const selectedNutritionMissing = mealData.some((item, i) => missingNutrition(item) && Number(foodQuantities[i]) > 0);
   const aiAccessBlocked = !user || (hasSubscription === false && freeAnalysesUsed >= 3);
 
   let totalKcal = 0;
@@ -1016,10 +1012,10 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
             </h1>
           </div>
           <div className="sticky-stats" data-nosnippet>
-            <div className="s-item"><span className="s-val">{selectedNutritionMissing ? "—" : animK}</span><span className="s-lbl">kcal</span></div>
-            <div className="s-item"><span className="s-val" style={{ color: "var(--p)" }}>{selectedNutritionMissing ? "—" : `${animP}g`}</span><span className="s-lbl">P</span></div>
-            <div className="s-item"><span className="s-val" style={{ color: "var(--f)" }}>{selectedNutritionMissing ? "—" : `${animR}g`}</span><span className="s-lbl">R</span></div>
-            <div className="s-item"><span className="s-val" style={{ color: "var(--c)" }}>{selectedNutritionMissing ? "—" : `${animH}g`}</span><span className="s-lbl">H</span></div>
+            <div className="s-item"><span className="s-val">{animK}</span><span className="s-lbl">kcal</span></div>
+            <div className="s-item"><span className="s-val" style={{ color: "var(--p)" }}>{animP}g</span><span className="s-lbl">P</span></div>
+            <div className="s-item"><span className="s-val" style={{ color: "var(--f)" }}>{animR}g</span><span className="s-lbl">R</span></div>
+            <div className="s-item"><span className="s-val" style={{ color: "var(--c)" }}>{animH}g</span><span className="s-lbl">H</span></div>
           </div>
         </div>
       </header>
@@ -1033,13 +1029,13 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
         <div className="container">
           <div className={`hero ${isLoadingMenu ? 'skeleton' : ''}`} data-nosnippet>
             <div className="kcal-box">
-              <div className="kcal-val">{selectedNutritionMissing ? "—" : animK}</div>
+              <div className="kcal-val">{animK}</div>
               <div className="kcal-lbl">KCAL</div>
             </div>
             <div className="macro-list">
-              <div className="m-row"><span className="m-lbl">PROTEIINI</span><span className="m-val" style={{ color: "var(--p)" }}>{selectedNutritionMissing ? "—" : `${animP}g`}</span></div>
-              <div className="m-row"><span className="m-lbl">RASVA</span><span className="m-val" style={{ color: "var(--f)" }}>{selectedNutritionMissing ? "—" : `${animR}g`}</span></div>
-              <div className="m-row"><span className="m-lbl">HIILIHYDRAATIT</span><span className="m-val" style={{ color: "var(--c)" }}>{selectedNutritionMissing ? "—" : `${animH}g`}</span></div>
+              <div className="m-row"><span className="m-lbl">PROTEIINI</span><span className="m-val" style={{ color: "var(--p)" }}>{animP}g</span></div>
+              <div className="m-row"><span className="m-lbl">RASVA</span><span className="m-val" style={{ color: "var(--f)" }}>{animR}g</span></div>
+              <div className="m-row"><span className="m-lbl">HIILIHYDRAATIT</span><span className="m-val" style={{ color: "var(--c)" }}>{animH}g</span></div>
             </div>
           </div>
 
@@ -1054,7 +1050,6 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
             </button>
           )}
 
-          {mealData.some(missingNutrition) && <p className="nutrition-notice" role="status">Kaikista ruoista ei ole ravintoarvoja. Jos valitset tällaisen ruoan, kokonaisarvoja ei voida laskea.</p>}
           <div className={`section-label ${isLoadingMenu ? 'skeleton' : ''}`}>Päivän valikko</div>
           <div className={`list-group ${isLoadingMenu ? 'skeleton' : ''}`}>
             {isLoadingMenu ? (
