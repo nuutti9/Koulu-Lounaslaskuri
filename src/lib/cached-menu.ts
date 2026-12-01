@@ -16,7 +16,7 @@ const getCachedMenu = unstable_cache(
     }
     return data;
   },
-  ["public-school-menu-v1"],
+  ["public-school-menu-v3"],
   { revalidate: 1800 },
 );
 export function getCachedSchoolMenu(schoolId: string) {

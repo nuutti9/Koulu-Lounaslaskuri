@@ -11,17 +11,19 @@ import { prepareAnalysisImage, prepareSavedAnalysisImage } from "@/lib/analysis-
 
 type MealData = {
   name: string;
+  estimatedFrom?: string;
   kcal: number;
   p: number;
   h: number;
   r: number;
 };
 
-type MenuMacro = Partial<Omit<MealData, "name">>;
+type MenuMacro = Partial<Pick<MealData, "kcal" | "p" | "h" | "r">>;
 
 type AromiMeal = {
   dishes?: Array<{ name?: string }>;
   macros?: MenuMacro;
+  estimatedFrom?: string;
 };
 
 type NutritiveFactor = {
@@ -578,6 +580,7 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
           meal.dishes.forEach((dish) => {
             items.push({
               name: dish.name || 'Tuntematon',
+              estimatedFrom: meal.estimatedFrom,
               kcal: meal.macros?.kcal || 0,
               p: meal.macros?.p || 0,
               h: meal.macros?.h || 0,
@@ -1088,10 +1091,16 @@ export default function MenuViewer({ schoolId, schoolName, initialMenu }: Props)
               mealData.map((item, i) => {
                 const servingOptions = getServingOptions(item.name);
                 const selectedServingId = foodServingUnits[i] || "g";
+                const nutritionNote = item.estimatedFrom
+                  ? `Ravintoarvio (${item.estimatedFrom})`
+                  : missingNutrition(item) ? "Ravintoarvot puuttuvat" : null;
 
                 return (
                   <div className="list-item" key={i}>
-                    <div className="food-name">{item.name}{missingNutrition(item) && <small style={{ display: "block", fontSize: 11, color: "var(--text-dim)" }}>Ravintoarvot puuttuvat</small>}</div>
+                    <div className="food-name">
+                      {item.name}
+                      {nutritionNote && <small style={{ display: "block", fontSize: 11, color: "var(--text-dim)" }}>{nutritionNote}</small>}
+                    </div>
                     <div className="portion-control">
                       <div className="qty-input">
                         <input
