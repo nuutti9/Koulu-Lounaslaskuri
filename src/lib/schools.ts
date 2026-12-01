@@ -5,6 +5,7 @@ export type SchoolConfig = {
   kitchen: string;
   menu: string;
   provider?: 'aromi' | 'jamix';
+  aromiApiBase?: string;
 };
 
 export const SCHOOLS: SchoolConfig[] = [
@@ -25,6 +26,7 @@ export const SCHOOLS: SchoolConfig[] = [
   {"id":"hanko","name":"Hanko","customer":"hanko","kitchen":"koulut","menu":"ruokalista"},
   {"id":"01e082e9-9e2c-4b9d-a987-65091d4e7b9d","name":"Helsingin kuvataidelukio (Helsinki)","customer":"","kitchen":"","menu":"","provider":"aromi"},
   {"id":"4cbcf4d3-2469-47aa-b023-fca58a14cc3a","name":"Helsingin luonnontiedelukio (Helsinki)","customer":"","kitchen":"","menu":"","provider":"aromi"},
+  {"id":"8c7fadab-ffdb-49ea-a556-1dc1fedf97a1","name":"Helsingin medialukio (Helsinki)","customer":"","kitchen":"","menu":"","provider":"aromi","aromiApiBase":"https://aromimenu.cgisaas.fi/PalmiaAromieMenus/FI/Default/Palmia/Medialukio/api"},
   {"id":"74415482-4d20-4d1c-bf83-4833b54bcaf6","name":"Hertsikan ala-aste, Ahmatie (Helsinki)","customer":"","kitchen":"","menu":"","provider":"aromi"},
   {"id":"8175d11c-60ae-42e1-b926-6033bf137b5a","name":"Hertsikan ala-aste, Hillerikuja (Helsinki)","customer":"","kitchen":"","menu":"","provider":"aromi"},
   {"id":"48d4d6d8-796e-4db5-808e-37445d345973","name":"Herttoniemenrannan ala-aste (Helsinki)","customer":"","kitchen":"","menu":"","provider":"aromi"},

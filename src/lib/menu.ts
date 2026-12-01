@@ -110,7 +110,7 @@ const parseAromiMacros = (nutrients: AromiNutrient[] | undefined): Macros => {
   }
 
   return {
-    kcal: values.get('Energia kcal') ?? 0,
+    kcal: values.get('Energia kcal') ?? values.get('Energia, kcal') ?? 0,
     p: values.get('Proteiini') ?? 0,
     h: values.get('Hiilihydraatit') ?? 0,
     r: values.get('Rasva') ?? 0,
@@ -132,8 +132,9 @@ async function fetchAromiJson<T>(url: URL, init?: RequestInit): Promise<T> {
 }
 
 async function getAromiMenu(school: SchoolConfig, dates: string[]) {
+  const apiBase = school.aromiApiBase ?? AROMI_API_BASE;
   const requestDates = getAromiRequestDates(dates);
-  const groupsUrl = new URL(`${AROMI_API_BASE}/GetRestaurantPublicDinerGroups`);
+  const groupsUrl = new URL(`${apiBase}/GetRestaurantPublicDinerGroups`);
   groupsUrl.searchParams.set('id', school.id);
   groupsUrl.searchParams.set('startDate', requestDates.start);
   groupsUrl.searchParams.set('endDate', requestDates.end);
@@ -148,7 +149,7 @@ async function getAromiMenu(school: SchoolConfig, dates: string[]) {
       ...dinerGroup,
       SuitabilityDietIds: dinerGroup.SuitabilityDietIds ?? [],
     };
-    const mealsUrl = new URL(`${AROMI_API_BASE}/Common/Restaurant/RestaurantMeals`);
+    const mealsUrl = new URL(`${apiBase}/Common/Restaurant/RestaurantMeals`);
     mealsUrl.searchParams.set('Id', school.id);
     mealsUrl.searchParams.set('StartDate', requestDates.start);
     mealsUrl.searchParams.set('EndDate', requestDates.end);
@@ -186,7 +187,7 @@ async function getAromiMenu(school: SchoolConfig, dates: string[]) {
           if (!meal.MealId) return [];
 
           const nutrientsUrl = new URL(
-            `${AROMI_API_BASE}/Common/Restaurant/GetRestaurentMealNutrients`,
+            `${apiBase}/Common/Restaurant/GetRestaurentMealNutrients`,
           );
           nutrientsUrl.searchParams.set('Id', school.id);
           nutrientsUrl.searchParams.set('StartDateOffset', dateOffset);
